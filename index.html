@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2026 World Elections Globe</title>
+  <meta name="description" content="Interactive globe showing all countries holding national elections in 2026." />
+  <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: linear-gradient(135deg, #030d1a 0%, #071428 50%, #030d1a 100%);
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      color: #fff;
+    }
+    #app {
+      width: 100vw; height: 100vh;
+      display: flex; flex-direction: column;
+    }
+    #header {
+      text-align: center;
+      padding: 18px 20px 6px;
+      flex-shrink: 0;
+      z-index: 10;
+    }
+    #header h1 {
+      font-size: clamp(1.2rem, 3vw, 1.9rem);
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      background: linear-gradient(90deg, #60a5fa, #a78bfa);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    #header p {
+      margin-top: 4px;
+      color: rgba(255,255,255,0.5);
+      font-size: 0.82rem;
+    }
+    #stats {
+      display: flex;
+      justify-content: center;
+      gap: 28px;
+      padding: 6px 20px;
+      flex-shrink: 0;
+    }
+    .stat { text-align: center; }
+    .stat-value { font-size: clamp(1rem, 2.5vw, 1.5rem); font-weight: 700; }
+    .stat-label { font-size: 0.68rem; color: rgba(255,255,255,0.4); text-transform: uppercase; letter-spacing: 0.08em; }
+    #globe-container {
+      flex: 1;
+      min-height: 0;
+      position: relative;
+    }
+    #globe-container svg { display: block; }
+    #legend {
+      display: flex;
+      justify-content: center;
+      gap: 20px;
+      padding: 8px 20px 14px;
+      flex-shrink: 0;
+    }
+    .legend-item { display: flex; align-items: center; gap: 6px; }
+    .legend-swatch {
+      width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0;
+    }
+    .legend-label { font-size: 0.75rem; color: rgba(255,255,255,0.6); }
+    #tooltip {
+      position: fixed;
+      pointer-events: none;
+      background: rgba(5,20,40,0.95);
+      border: 1px solid rgba(100,180,255,0.25);
+      border-radius: 8px;
+      padding: 10px 14px;
+      min-width: 200px;
+      max-width: 280px;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+      display: none;
+      z-index: 100;
+    }
+    #tooltip .t-name { font-weight: 700; font-size: 0.9rem; margin-bottom: 5px; }
+    #tooltip .t-badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 0.72rem;
+      font-weight: 600;
+      margin-bottom: 6px;
+      text-transform: uppercase;
+    }
+    #tooltip .t-row { font-size: 0.78rem; color: rgba(255,255,255,0.75); margin-bottom: 2px; }
+    #tooltip .t-none { font-size: 0.78rem; color: rgba(255,255,255,0.4); }
+    #attribution {
+      position: fixed; bottom: 8px; right: 12px;
+      font-size: 0.65rem; color: rgba(255,255,255,0.2); z-index: 10;
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="header">
+    <h1>🗳 2026 World Elections Globe</h1>
+    <p>Countries holding national elections in 2026 · drag to rotate · scroll to zoom</p>
+  </div>
+  <div id="stats">
+    <div class="stat"><div class="stat-value" style="color:#a78bfa" id="s-total">51</div><div class="stat-label">countries</div></div>
+    <div class="stat"><div class="stat-value" style="color:#4ade80" id="s-past">11</div><div class="stat-label">past</div></div>
+    <div class="stat"><div class="stat-value" style="color:#fb923c" id="s-upcoming">40</div><div class="stat-label">upcoming</div></div>
+  </div>
+  <div id="globe-container"></div>
+  <div id="legend">
+    <div class="legend-item"><div class="legend-swatch" style="background:#4ade80"></div><span class="legend-label">Election held (2026)</span></div>
+    <div class="legend-item"><div class="legend-swatch" style="background:#fb923c"></div><span class="legend-label">Election upcoming</span></div>
+    <div class="legend-item"><div class="legend-swatch" style="background:#1e3a52;border:1px solid rgba(255,255,255,0.15)"></div><span class="legend-label">No national election</span></div>
+  </div>
+</div>
+
+<div id="tooltip">
+  <div class="t-name" id="t-name"></div>
+  <div id="t-badge-wrap"></div>
+  <div id="t-details"></div>
+</div>
+
+<div id="attribution">Boundaries: LSIB / Natural Earth · Election data: Wikipedia 2026</div>
+
+<script>
+// ── Election data ──────────────────────────────────────────────
+const ELECTIONS = {
+  // Past (before Mar 13 2026)
+  "Myanmar":      { type: "General (Legislative)",              date: "Jan 11–25",          status: "past" },
+  "Benin":        { type: "Parliamentary + Presidential",       date: "Jan 11 / Apr 12",    status: "past" },
+  "Uganda":       { type: "General (Presidential + Parl.)",     date: "Jan 15",             status: "past" },
+  "Portugal":     { type: "Presidential",                       date: "Jan 18 (runoff Feb 8)", status: "past" },
+  "Costa Rica":   { type: "General (Presidential + Legis.)",    date: "Feb 1",              status: "past" },
+  "Japan":        { type: "Parliamentary (Lower House)",        date: "Feb 8",              status: "past" },
+  "Thailand":     { type: "General (Parliamentary)",            date: "Feb 8",              status: "past" },
+  "Bangladesh":   { type: "General (Parliamentary)",            date: "Feb 12",             status: "past" },
+  "Laos":         { type: "Parliamentary (National Assembly)",  date: "Feb 22",             status: "past" },
+  "Nepal":        { type: "General (Parliamentary)",            date: "Mar 5",              status: "past" },
+  "Colombia":     { type: "Parliamentary + Presidential",       date: "Mar 8 / May 31",     status: "past" },
+  // Upcoming
+  "Vietnam":                { type: "Legislative (National Assembly)", date: "Mar 15",         status: "upcoming" },
+  "Republic of the Congo":  { type: "Presidential",                    date: "Mar 22",         status: "upcoming" },
+  "Slovenia":               { type: "Parliamentary",                   date: "Mar 22",         status: "upcoming" },
+  "Denmark":                { type: "General (Parliamentary)",         date: "Mar 24",         status: "upcoming" },
+  "Hungary":                { type: "Parliamentary",                   date: "Apr 12",         status: "upcoming" },
+  "Peru":                   { type: "General (Presidential + Legis.)", date: "Apr 12",         status: "upcoming" },
+  "Libya":                  { type: "Presidential + Parliamentary",    date: "Apr (mid)",      status: "upcoming" },
+  "Djibouti":               { type: "Presidential",                    date: "April",          status: "upcoming" },
+  "Lebanon":                { type: "Parliamentary",                   date: "May",            status: "upcoming" },
+  "Cape Verde":             { type: "Parliamentary + Presidential",    date: "May 17 / Nov 15",status: "upcoming" },
+  "Cyprus":                 { type: "Parliamentary",                   date: "May 24",         status: "upcoming" },
+  "Cameroon":               { type: "Parliamentary",                   date: "by May",         status: "upcoming" },
+  "Ethiopia":               { type: "General",                         date: "Jun 1",          status: "upcoming" },
+  "Armenia":                { type: "Parliamentary",                   date: "Jun 7",          status: "upcoming" },
+  "Algeria":                { type: "Parliamentary (Legislative)",     date: "June",           status: "upcoming" },
+  "São Tomé and Príncipe":  { type: "Presidential + Parliamentary",    date: "Jul 19 / Sep 27",status: "upcoming" },
+  "Zambia":                 { type: "General",                         date: "Aug 13",         status: "upcoming" },
+  "Estonia":                { type: "Presidential",                    date: "Aug 30",         status: "upcoming" },
+  "Haiti":                  { type: "General (Presidential + Legis.)", date: "Aug 30",         status: "upcoming" },
+  "Fiji":                   { type: "General",                         date: "Aug–Sep",        status: "upcoming" },
+  "Sweden":                 { type: "General (Parliamentary)",         date: "Sep 13",         status: "upcoming" },
+  "Russia":                 { type: "Parliamentary (State Duma)",      date: "Sep",            status: "upcoming" },
+  "Morocco":                { type: "Parliamentary",                   date: "Sep 23",         status: "upcoming" },
+  "Latvia":                 { type: "Parliamentary",                   date: "Oct 3",          status: "upcoming" },
+  "Brazil":                 { type: "General (Presidential + Legis.)", date: "Oct 4",          status: "upcoming" },
+  "Bosnia and Herzegovina": { type: "General",                         date: "Oct 4",          status: "upcoming" },
+  "Bahamas":                { type: "General (Parliamentary)",         date: "by Oct",         status: "upcoming" },
+  "Israel":                 { type: "Parliamentary (Knesset)",         date: "by Oct 27",      status: "upcoming" },
+  "United States":          { type: "Midterm (House + Senate)",        date: "Nov 3",          status: "upcoming" },
+  "New Zealand":            { type: "General",                         date: "Nov 7",          status: "upcoming" },
+  "Bulgaria":               { type: "Presidential + Parliamentary",    date: "November",       status: "upcoming" },
+  "South Africa":           { type: "Local (Municipal)",               date: "Nov–Jan 2027",   status: "upcoming" },
+  "Bahrain":                { type: "General (Parliamentary)",         date: "by Nov",         status: "upcoming" },
+  "The Gambia":             { type: "Presidential",                    date: "Dec 5",          status: "upcoming" },
+  "Guinea-Bissau":          { type: "General",                         date: "Dec 6",          status: "upcoming" },
+  "South Sudan":            { type: "General",                         date: "Dec 22",         status: "upcoming" },
+  "Malaysia":               { type: "General (Parliamentary)",         date: "late 2026",      status: "upcoming" },
+};
+
+// Name aliases from Natural Earth GeoJSON → election key
+const ALIASES = {
+  "United States of America": "United States",
+  "Bosnia and Herz.":         "Bosnia and Herzegovina",
+  "Republic of Congo":        "Republic of the Congo",
+  "Congo":                    "Republic of the Congo",
+  "Sao Tome and Principe":    "São Tomé and Príncipe",
+  "Gambia":                   "The Gambia",
+  "Cabo Verde":               "Cape Verde",
+  "Lao PDR":                  "Laos",
+  "Viet Nam":                 "Vietnam",
+  "S. Sudan":                 "South Sudan",
+  "Dem. Rep. Congo":          null,
+};
+
+function getElection(name) {
+  if (!name) return null;
+  if (ELECTIONS[name]) return ELECTIONS[name];
+  if (ALIASES[name] !== undefined) return ALIASES[name] ? ELECTIONS[ALIASES[name]] : null;
+  const low = name.toLowerCase();
+  for (const [k, v] of Object.entries(ELECTIONS)) {
+    if (low === k.toLowerCase() || low.includes(k.toLowerCase()) || k.toLowerCase().includes(low)) return v;
+  }
+  return null;
+}
+
+const C = {
+  ocean:    '#0d2137',
+  past:     '#4ade80',
+  upcoming: '#fb923c',
+  none:     '#1e3a52',
+  hPast:    '#86efac',
+  hUpcoming:'#fdba74',
+  hNone:    '#2d5a7a',
+  border:   'rgba(255,255,255,0.18)',
+  borderNone:'rgba(255,255,255,0.07)',
+  graticule:'rgba(255,255,255,0.06)',
+};
+
+function fill(e)  { return !e ? C.none : e.status === 'past' ? C.past : C.upcoming; }
+function hfill(e) { return !e ? C.hNone : e.status === 'past' ? C.hPast : C.hUpcoming; }
+
+// ── Globe ──────────────────────────────────────────────────────
+const container = document.getElementById('globe-container');
+const W = container.offsetWidth, H = container.offsetHeight;
+const cx = W / 2, cy = H / 2;
+const R = Math.min(W, H) * 0.44;
+
+const projection = d3.geoOrthographic()
+  .scale(R).translate([cx, cy]).rotate([-15, -25, 0]).clipAngle(90);
+
+let pathFn = d3.geoPath().projection(projection);
+
+const svg = d3.select(container).append('svg')
+  .attr('width', W).attr('height', H).style('cursor', 'grab');
+
+// Defs / glow
+const defs = svg.append('defs');
+const filt = defs.append('filter').attr('id', 'glow');
+filt.append('feGaussianBlur').attr('stdDeviation', '4').attr('result', 'blur');
+const fm = filt.append('feMerge');
+fm.append('feMergeNode').attr('in', 'blur');
+fm.append('feMergeNode').attr('in', 'SourceGraphic');
+
+const oceanCircle = svg.append('circle').attr('cx', cx).attr('cy', cy).attr('r', R).attr('fill', C.ocean);
+svg.append('circle').attr('cx', cx).attr('cy', cy).attr('r', R)
+  .attr('fill', 'none').attr('stroke', 'rgba(100,180,255,0.25)').attr('stroke-width', 2)
+  .style('filter', 'url(#glow)');
+
+const gratPath = svg.append('path')
+  .datum(d3.geoGraticule()())
+  .attr('fill', 'none').attr('stroke', C.graticule).attr('stroke-width', 0.5).attr('d', pathFn);
+
+const tip = document.getElementById('tooltip');
+
+function showTip(event, name, election) {
+  document.getElementById('t-name').textContent = name;
+  const bw = document.getElementById('t-badge-wrap');
+  const td = document.getElementById('t-details');
+  if (election) {
+    const isPast = election.status === 'past';
+    bw.innerHTML = `<span class="t-badge" style="background:${isPast?'rgba(74,222,128,0.2)':'rgba(251,146,60,0.2)'};color:${isPast?C.past:C.upcoming}">${isPast?'✓ Held':'📅 Upcoming'}</span>`;
+    td.innerHTML = `<div class="t-row"><strong>Type:</strong> ${election.type}</div><div class="t-row"><strong>Date:</strong> ${election.date}</div>`;
+  } else {
+    bw.innerHTML = '';
+    td.innerHTML = '<div class="t-none">No national election in 2026</div>';
+  }
+  moveTip(event);
+  tip.style.display = 'block';
+}
+
+function moveTip(event) {
+  const left = event.clientX + 16 + 240 > window.innerWidth ? event.clientX - 256 : event.clientX + 16;
+  tip.style.left = left + 'px';
+  tip.style.top = (event.clientY - 10) + 'px';
+}
+
+function hideTip() { tip.style.display = 'none'; }
+
+function updateAll() {
+  pathFn = d3.geoPath().projection(projection);
+  gratPath.attr('d', pathFn);
+  svg.selectAll('path.country').attr('d', pathFn);
+}
+
+d3.json('https://raw.githubusercontent.com/holtzy/D3-graph-gallery/master/DATA/world.geojson').then(world => {
+  const g = svg.append('g');
+  g.selectAll('path.country')
+    .data(world.features)
+    .enter().append('path').attr('class', 'country')
+    .attr('d', pathFn)
+    .attr('fill', d => fill(getElection(d.properties.NAME || d.properties.name)))
+    .attr('stroke', d => getElection(d.properties.NAME || d.properties.name) ? C.border : C.borderNone)
+    .attr('stroke-width', d => getElection(d.properties.NAME || d.properties.name) ? 0.4 : 0.2)
+    .on('mouseover', function(event, d) {
+      const name = d.properties.NAME || d.properties.name;
+      const e = getElection(name);
+      d3.select(this).attr('fill', hfill(e)).raise();
+      showTip(event, name, e);
+    })
+    .on('mousemove', moveTip)
+    .on('mouseout', function(event, d) {
+      const name = d.properties.NAME || d.properties.name;
+      d3.select(this).attr('fill', fill(getElection(name)));
+      hideTip();
+    });
+
+  // Auto-rotate
+  let dragging = false;
+  const timer = d3.timer(() => {
+    if (!dragging) {
+      const r = projection.rotate();
+      projection.rotate([r[0] + 0.12, r[1]]);
+      updateAll();
+    }
+  });
+
+  svg.call(d3.drag()
+    .on('start', () => { dragging = true; svg.style('cursor', 'grabbing'); })
+    .on('drag', event => {
+      const r = projection.rotate();
+      const k = 75 / projection.scale();
+      projection.rotate([r[0] + event.dx * k, r[1] - event.dy * k]);
+      updateAll();
+    })
+    .on('end', () => { dragging = false; svg.style('cursor', 'grab'); })
+  );
+
+  svg.call(d3.zoom().scaleExtent([0.5, 5]).on('zoom', event => {
+    const nr = R * event.transform.k;
+    projection.scale(nr);
+    oceanCircle.attr('r', nr);
+    svg.selectAll('circle').filter((_, i) => i === 1).attr('r', nr);
+    updateAll();
+  }));
+});
+</script>
+</body>
+</html>
